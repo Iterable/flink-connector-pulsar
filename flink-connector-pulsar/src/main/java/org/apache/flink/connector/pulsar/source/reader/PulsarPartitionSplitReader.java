@@ -61,8 +61,6 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import static org.apache.flink.connector.pulsar.common.metrics.MetricNames.MSG_NUM_IN_RECEIVER_QUEUE;
@@ -125,6 +123,7 @@ public class PulsarPartitionSplitReader
 
     private Consumer<byte[]> pulsarConsumer;
     private PulsarPartitionSplit registeredSplit;
+    private PendingReceive<Message<byte[]>> pendingReceive;
 
     public PulsarPartitionSplitReader(
             PulsarClient pulsarClient,
@@ -154,8 +153,11 @@ public class PulsarPartitionSplitReader
         String splitId = registeredSplit.splitId();
         Deadline deadline = Deadline.fromNow(sourceConfiguration.getMaxFetchTime());
 
+        if (pendingReceive == null) {
+            pendingReceive = new PendingReceive<>(pulsarConsumer::receiveAsync);
+        }
+
         // Consume messages from pulsar until it was woken up by flink reader.
-        CompletableFuture<Message<byte[]>> msgFuture = null;
         MessageIdAdv latestMessageIdInTheCurrentFetch = null;
         for (int messageNum = 0;
                 messageNum < sourceConfiguration.getMaxFetchRecords() && deadline.hasTimeLeft(); ) {
@@ -167,21 +169,8 @@ public class PulsarPartitionSplitReader
                 // (Highlight) The synchronised API "receive(Duration)" has a bug, which may throw
                 // an error: "Try to
                 // reserve/release memory failed, the param memorySize is a negative value".
-                // Here we use an asynchronous API.
-                msgFuture = pulsarConsumer.receiveAsync();
-                Message<byte[]> message = null;
-                try {
-                    message = msgFuture.get(fetchTime, TimeUnit.MILLISECONDS);
-                } catch (TimeoutException e) {
-                    if (msgFuture.completeExceptionally(e)) {
-                        throw e;
-                    } else if (!msgFuture.isCompletedExceptionally()) {
-                        message = msgFuture.get();
-                    } else {
-                        // throws error.
-                        msgFuture.get();
-                    }
-                }
+                // Here we use an asynchronous API, and never complete its future on timeout.
+                Message<byte[]> message = pendingReceive.await(fetchTime);
                 if (message == null) {
                     break;
                 }
@@ -360,6 +349,9 @@ public class PulsarPartitionSplitReader
     public void close() throws PulsarClientException {
         if (pulsarConsumer != null) {
             pulsarConsumer.close();
+        }
+        if (pendingReceive != null) {
+            pendingReceive.clear();
         }
     }
 
