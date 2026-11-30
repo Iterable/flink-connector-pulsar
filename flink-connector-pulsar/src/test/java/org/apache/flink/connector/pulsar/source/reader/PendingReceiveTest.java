@@ -46,7 +46,8 @@ class PendingReceiveTest {
 
         CompletableFuture<String> receiveAsync() {
             receiveCalls.incrementAndGet();
-            CompletableFutureCancellationHandler handler = new CompletableFutureCancellationHandler();
+            CompletableFutureCancellationHandler handler =
+                    new CompletableFutureCancellationHandler();
             CompletableFuture<String> future = handler.createFuture();
             pendingReceives.add(future);
             handler.setCancelAction(() -> pendingReceives.remove(future));
