@@ -124,6 +124,7 @@ public class PulsarPartitionSplitReader
     private Consumer<byte[]> pulsarConsumer;
     private PulsarPartitionSplit registeredSplit;
     private PendingReceive<Message<byte[]>> pendingReceive;
+    private MessageIdAdv latestFetchedMessageId;
 
     public PulsarPartitionSplitReader(
             PulsarClient pulsarClient,
@@ -158,7 +159,6 @@ public class PulsarPartitionSplitReader
         }
 
         // Consume messages from pulsar until it was woken up by flink reader.
-        MessageIdAdv latestMessageIdInTheCurrentFetch = null;
         for (int messageNum = 0;
                 messageNum < sourceConfiguration.getMaxFetchRecords() && deadline.hasTimeLeft(); ) {
             try {
@@ -186,17 +186,17 @@ public class PulsarPartitionSplitReader
                             msgId.getBatchIndex(),
                             msgId.getBatchSize());
                 }
-                // (Highlight) Since the connector will not acknowledge messages immediately, when
-                // the pulsar consumer
-                // reconnects, it may receive repeated messages. We use the following two mechanism
-                // to solve the
-                // repeated receiving messages issue.
-                if (isAtOrAfter(latestMessageIdInTheCurrentFetch, msgId)
+                // (Highlight) The connector acks only when a checkpoint completes, so after a
+                // reconnect the broker redelivers everything since the last ack. The subscription
+                // is Exclusive and delivery is ordered, so anything at or before the last message
+                // this reader fetched, or at or before the split's start position, was already
+                // emitted.
+                if (isAtOrAfter(latestFetchedMessageId, msgId)
                         || isAtOrAfter(
                                 (MessageIdAdv) registeredSplit.getLatestConsumedId(), msgId)) {
                     continue;
                 }
-                latestMessageIdInTheCurrentFetch = msgId;
+                latestFetchedMessageId = msgId;
 
                 StopCondition condition = stopCursor.shouldStop(message);
 
