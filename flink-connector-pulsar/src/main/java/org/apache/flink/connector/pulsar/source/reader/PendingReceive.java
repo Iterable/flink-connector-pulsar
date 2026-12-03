@@ -65,8 +65,16 @@ final class PendingReceive<T> {
         }
     }
 
-    /** Forgets the outstanding receive. Call only after the consumer is closed. */
-    void clear() {
+    /**
+     * Forgets the outstanding receive and returns its message if one already arrived, so the caller
+     * can release it. Call only after the consumer is closed.
+     */
+    T clear() {
+        CompletableFuture<T> future = pending;
         pending = null;
+        if (future == null || !future.isDone() || future.isCompletedExceptionally()) {
+            return null;
+        }
+        return future.join();
     }
 }

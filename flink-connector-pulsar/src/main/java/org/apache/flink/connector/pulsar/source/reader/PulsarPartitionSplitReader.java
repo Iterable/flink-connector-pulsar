@@ -347,11 +347,17 @@ public class PulsarPartitionSplitReader
 
     @Override
     public void close() throws PulsarClientException {
-        if (pulsarConsumer != null) {
-            pulsarConsumer.close();
-        }
-        if (pendingReceive != null) {
-            pendingReceive.clear();
+        try {
+            if (pulsarConsumer != null) {
+                pulsarConsumer.close();
+            }
+        } finally {
+            if (pendingReceive != null) {
+                Message<byte[]> unread = pendingReceive.clear();
+                if (unread != null) {
+                    unread.release();
+                }
+            }
         }
     }
 

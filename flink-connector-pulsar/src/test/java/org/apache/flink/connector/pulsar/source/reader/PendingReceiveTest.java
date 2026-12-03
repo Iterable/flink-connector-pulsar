@@ -133,9 +133,20 @@ class PendingReceiveTest {
         PendingReceive<String> receive = new PendingReceive<>(consumer::receiveAsync);
 
         assertThatThrownBy(() -> receive.await(1)).isInstanceOf(TimeoutException.class);
-        receive.clear();
+        assertThat(receive.clear()).isNull();
         assertThatThrownBy(() -> receive.await(1)).isInstanceOf(TimeoutException.class);
 
         assertThat(consumer.receiveCalls).hasValue(2);
+    }
+
+    @Test
+    void clearReturnsMessageThatArrivedAfterTimeout() {
+        CompletableFuture<String> future = new CompletableFuture<>();
+        PendingReceive<String> receive = new PendingReceive<>(() -> future);
+
+        assertThatThrownBy(() -> receive.await(1)).isInstanceOf(TimeoutException.class);
+        future.complete("m1");
+
+        assertThat(receive.clear()).isEqualTo("m1");
     }
 }
