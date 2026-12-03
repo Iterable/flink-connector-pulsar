@@ -194,6 +194,7 @@ public class PulsarPartitionSplitReader
                 if (isAtOrAfter(latestFetchedMessageId, msgId)
                         || isAtOrAfter(
                                 (MessageIdAdv) registeredSplit.getLatestConsumedId(), msgId)) {
+                    message.release();
                     continue;
                 }
                 latestFetchedMessageId = msgId;
