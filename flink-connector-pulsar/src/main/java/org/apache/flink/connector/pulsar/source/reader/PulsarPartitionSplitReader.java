@@ -46,6 +46,7 @@ import org.apache.pulsar.client.api.KeySharedPolicy;
 import org.apache.pulsar.client.api.Message;
 import org.apache.pulsar.client.api.MessageCrypto;
 import org.apache.pulsar.client.api.MessageId;
+import org.apache.pulsar.client.api.MessageIdAdv;
 import org.apache.pulsar.client.api.PulsarClient;
 import org.apache.pulsar.client.api.PulsarClientException;
 import org.apache.pulsar.client.api.Schema;
@@ -57,6 +58,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -91,6 +93,27 @@ import static org.apache.pulsar.client.api.KeySharedPolicy.stickyHashRange;
 public class PulsarPartitionSplitReader
         implements SplitReader<Message<byte[]>, PulsarPartitionSplit> {
     private static final Logger LOG = LoggerFactory.getLogger(PulsarPartitionSplitReader.class);
+    private static final Comparator<MessageIdAdv> MESSAGE_ID_COMPARATOR =
+            (messageId1, messageId2) -> {
+                int ledgerComparison =
+                        Long.compare(messageId1.getLedgerId(), messageId2.getLedgerId());
+                if (ledgerComparison != 0) {
+                    return ledgerComparison;
+                }
+
+                int entryComparison =
+                        Long.compare(messageId1.getEntryId(), messageId2.getEntryId());
+                if (entryComparison != 0) {
+                    return entryComparison;
+                }
+
+                if (messageId1 instanceof BatchMessageIdImpl
+                        && messageId2 instanceof BatchMessageIdImpl) {
+                    return Integer.compare(messageId1.getBatchIndex(), messageId2.getBatchIndex());
+                }
+
+                return 0;
+            };
 
     private final PulsarClient pulsarClient;
     private final SourceConfiguration sourceConfiguration;
@@ -101,6 +124,7 @@ public class PulsarPartitionSplitReader
 
     private Consumer<byte[]> pulsarConsumer;
     private PulsarPartitionSplit registeredSplit;
+    private MessageIdAdv latestFetchedMessageId;
 
     public PulsarPartitionSplitReader(
             PulsarClient pulsarClient,
@@ -145,6 +169,17 @@ public class PulsarPartitionSplitReader
                     break;
                 }
 
+                // The connector acks only when a checkpoint completes, so after a reconnect the
+                // broker redelivers everything since the last ack. The subscription is Exclusive
+                // and delivery is ordered, so anything at or before the last message this reader
+                // fetched was already emitted.
+                MessageIdAdv msgId = (MessageIdAdv) message.getMessageId();
+                if (isAtOrAfter(latestFetchedMessageId, msgId)) {
+                    message.release();
+                    continue;
+                }
+                latestFetchedMessageId = msgId;
+
                 StopCondition condition = stopCursor.shouldStop(message);
 
                 if (condition == StopCondition.CONTINUE || condition == StopCondition.EXACTLY) {
@@ -165,6 +200,12 @@ public class PulsarPartitionSplitReader
         }
 
         return builder.build();
+    }
+
+    /** Returns whether the previous message ID is at or after the given message ID. */
+    private static boolean isAtOrAfter(MessageIdAdv previousMessageId, MessageIdAdv messageId) {
+        return previousMessageId != null
+                && MESSAGE_ID_COMPARATOR.compare(previousMessageId, messageId) >= 0;
     }
 
     @Override
