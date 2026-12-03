@@ -29,6 +29,8 @@ import org.apache.pulsar.client.impl.PulsarClientImpl;
 import org.apache.pulsar.client.impl.conf.ConsumerConfigurationData;
 import org.apache.pulsar.common.naming.TopicName;
 import org.apache.pulsar.shade.com.google.common.base.Strings;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -39,6 +41,7 @@ import static org.apache.pulsar.client.util.RetryMessageUtil.RETRY_GROUP_TOPIC_S
 
 /** Override the default consumer builder for supporting build the custom Key_Shared consumer. */
 public class PulsarConsumerBuilder<T> extends ConsumerBuilderImpl<T> {
+    private static final Logger LOG = LoggerFactory.getLogger(PulsarConsumerBuilder.class);
 
     public PulsarConsumerBuilder(PulsarClient client, Schema<T> schema) {
         super((PulsarClientImpl) client, schema);
@@ -50,6 +53,16 @@ public class PulsarConsumerBuilder<T> extends ConsumerBuilderImpl<T> {
         ConsumerConfigurationData<T> conf = super.getConf();
         Schema<T> schema = super.getSchema();
         List<ConsumerInterceptor<T>> interceptorList = super.getInterceptorList();
+
+        // ConsumerBuilderImpl#subscribeAsync raises the receiver queue size to the batch receive
+        // size, which is at least 1, and this override skips it. A zero queue would create a
+        // ZeroQueueConsumerImpl, which stops receiving after a reconnect while the split reader
+        // keeps a receiveAsync() pending.
+        if (conf.getReceiverQueueSize() == 0) {
+            LOG.warn(
+                    "A receiver queue size of 0 isn't supported by the Pulsar source, using 1 instead.");
+            conf.setReceiverQueueSize(1);
+        }
 
         // Override the default subscribeAsync for skipping the subscription validation.
         if (conf.isRetryEnable()) {
