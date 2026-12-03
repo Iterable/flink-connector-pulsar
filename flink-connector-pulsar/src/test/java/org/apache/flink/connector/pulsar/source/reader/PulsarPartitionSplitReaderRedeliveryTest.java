@@ -124,10 +124,7 @@ class PulsarPartitionSplitReaderRedeliveryTest {
                         createSourceReaderMetricGroup());
         PulsarPartitionSplit split =
                 new PulsarPartitionSplit(
-                        new TopicPartition("redelivery-test", 0),
-                        StopCursor.never(),
-                        null,
-                        null);
+                        new TopicPartition("redelivery-test", 0), StopCursor.never(), null, null);
         reader.handleSplitsChanges(new SplitsAddition<>(singletonList(split)));
         return reader;
     }
